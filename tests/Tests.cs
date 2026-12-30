@@ -62,17 +62,96 @@ namespace TotpTray
             }
             finally { File.Delete(file); }
 
-            if (args.Length > 0)
+            Native.SetProcessDPIAware();
+            foreach (Palette p in new[] { Palette.Light, Palette.Dark })
             {
-                Native.SetProcessDPIAware();
-                TrayContext context = new TrayContext(Store.Demo(), false);
-                Render(context.PanelForm, Path.Combine(args[0], "painel.png"));
-                Render(context.HoverForm, Path.Combine(args[0], "hover.png"));
-                context.ExitThread();
+                string theme = p == Palette.Light ? "claro" : "escuro";
+                foreach (Color back in new[] { p.Sheet, p.Raised })
+                    foreach (Color fore in new[] { p.Ink, p.Muted, p.Active, p.Red })
+                        Equal("contraste " + theme + " " + fore.Name + " em " + back.Name, true, Contrast(fore, back) >= 4.5);
+                Equal("contraste " + theme + " botão", true, Contrast(p.OnActive, p.Active) >= 4.5);
             }
+
+            using (CodeList list = new CodeList { Interactive = true })
+            {
+                Store demo = Store.Demo();
+                Account chosen = null;
+                list.CopyRequested += delegate(Account x) { chosen = x; };
+                list.SetItems(demo.Accounts);
+                list.CopyCurrent();
+                Equal("Enter sem seleção não copia", null, chosen);
+                list.MoveCurrent(1);
+                list.MoveCurrent(1);
+                list.CopyCurrent();
+                Equal("seta e Enter copiam a segunda conta", demo.Accounts[1], chosen);
+                for (int i = 0; i < 9; i++) list.MoveCurrent(1);
+                list.CopyCurrent();
+                Equal("seta para na última conta", demo.Accounts[3], chosen);
+                for (int i = 0; i < 9; i++) list.MoveCurrent(-1);
+                list.CopyCurrent();
+                Equal("seta para na primeira conta", demo.Accounts[0], chosen);
+                list.SetItems(demo.Accounts);
+                list.CopyCurrent();
+                Equal("favoritar não perde a seleção", demo.Accounts[0], chosen);
+            }
+
+            using (AddForm form = new AddForm())
+            {
+                form.Fill("GitHub", "abc!1");
+                Equal("chave inválida não salva", false, form.TrySave());
+                Equal("erro aparece no formulário", true, form.ErrorText.StartsWith("Chave inválida"));
+                form.Fill("GitHub", "JBSWY3DPEHPK3PXP");
+                Equal("chave válida salva", true, form.TrySave());
+                Equal("erro some", "", form.ErrorText);
+                Equal("conta criada", "GitHub", form.Result.Name);
+            }
+
+            if (args.Length > 0)
+                foreach (Palette p in new[] { Palette.Light, Palette.Dark })
+                {
+                    string suffix = p == Palette.Light ? "-claro.png" : "-escuro.png";
+                    Ui.Force(p);
+                    Store demo = Store.Demo();
+                    TrayContext context = new TrayContext(demo, false);
+                    context.PanelList.MoveCurrent(1);
+                    context.PanelList.ShowCopied(demo.Accounts[0]);
+                    Render(context.PanelForm, Path.Combine(args[0], "painel" + suffix));
+                    Render(context.HoverForm, Path.Combine(args[0], "hover" + suffix));
+                    demo.Accounts.Clear();
+                    context.LayoutForms();
+                    Render(context.PanelForm, Path.Combine(args[0], "vazio" + suffix));
+                    for (int i = 0; i < 12; i++) demo.Accounts.AddRange(Store.Demo().Accounts.GetRange(0, 1));
+                    context.LayoutForms();
+                    Render(context.PanelForm, Path.Combine(args[0], "rolagem" + suffix));
+                    context.ExitThread();
+                    using (AddForm form = new AddForm())
+                    {
+                        form.Fill("GitHub", "abc!1");
+                        form.TrySave();
+                        Render(form, Path.Combine(args[0], "adicionar" + suffix));
+                    }
+                }
 
             Console.WriteLine(failures == 0 ? "TUDO OK" : failures + " falha(s)");
             return failures;
+        }
+
+        // Razão de contraste do WCAG 2.
+        private static double Contrast(Color a, Color b)
+        {
+            double x = Luminance(a), y = Luminance(b);
+            return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+        }
+
+        private static double Luminance(Color c)
+        {
+            return 0.2126 * Linear(c.R) + 0.7152 * Linear(c.G) + 0.0722 * Linear(c.B);
+        }
+
+        private static double Linear(byte channel)
+        {
+            double v = channel / 255.0;
+            return v <= 0.03928 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4);
         }
 
         private static void Render(Form form, string path)
